@@ -162,7 +162,8 @@ GPL-2.0-or-later (matching upstream plasma-workspace / plasmawindowed).
 
 
 
-\#\#\# ✨ Example windowed widgets using windowedplasmoid.
+✨ Example windowed widgets using windowedplasmoid.
 
-!\[Just a few examples of windowed widgets\](Windowedplasmoid\_Screenshot.jpg)
+![Just a few examples of windowed widgets](Windowedplasmoid_Screenshot.jpg)
+
 
