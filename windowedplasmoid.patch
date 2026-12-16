@@ -1,0 +1,1453 @@
+diff -ruN -x build -x .git orig-windowed/CMakeLists.txt mod-windowed/CMakeLists.txt
+--- orig-windowed/CMakeLists.txt	2026-12-01 01:45:46.000000000 -0600
++++ mod-windowed/CMakeLists.txt	2026-12-15 15:24:53.000000000 -0600
+@@ -1,6 +1,38 @@
+-add_definitions(-DTRANSLATION_DOMAIN=\"plasmawindowed\")
++cmake_minimum_required(VERSION 3.16)
++project(windowedplasmoid VERSION 1.0.0 LANGUAGES CXX)
+ 
+-set(plasmawindowed-app_SRCS
++set(CMAKE_CXX_STANDARD 20)
++set(CMAKE_CXX_STANDARD_REQUIRED ON)
++set(QT_MAJOR_VERSION 6)
++
++find_package(ECM REQUIRED NO_MODULE)
++set(CMAKE_MODULE_PATH ${ECM_MODULE_PATH})
++
++find_package(Qt6 REQUIRED COMPONENTS Widgets Quick Qml)
++
++include(KDEInstallDirs)
++include(KDECMakeSettings)
++include(KDECompilerSettings NO_POLICY_SCOPE)
++include(FeatureSummary)
++
++find_package(KF6 REQUIRED COMPONENTS
++    Config
++    ColorScheme
++    I18n
++    IconThemes
++    XmlGui
++    DBusAddons
++    Notifications
++    Package
++    StatusNotifierItem
++)
++find_package(Plasma REQUIRED)
++find_package(Plasma REQUIRED)
++find_package(PlasmaQuick REQUIRED)
++
++add_definitions(-DTRANSLATION_DOMAIN="windowedplasmoid")
++
++set(windowedplasmoid_SRCS
+     plasmawindowedcorona.cpp
+     plasmawindowedview.cpp
+     plasmawindowedcorona.h
+@@ -8,13 +40,16 @@
+     main.cpp
+ )
+ 
+-add_executable(plasmawindowed ${plasmawindowed-app_SRCS})
++add_executable(windowedplasmoid ${windowedplasmoid_SRCS})
+ 
+ target_link_libraries(
+-    plasmawindowed
++    windowedplasmoid
+     Qt::Widgets
+     Qt::Quick
+     Qt::Qml
++    KF6::ConfigCore
++    KF6::ConfigGui
++    KF6::ColorScheme
+     KF6::I18n
+     KF6::IconThemes
+     KF6::XmlGui
+@@ -26,7 +61,8 @@
+     KF6::StatusNotifierItem
+ )
+ 
+-install(TARGETS plasmawindowed ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
+-#even if hidden, the desktop file is needed anyways for kdbusservice::unique
+-configure_file(org.kde.plasmawindowed.desktop.cmake ${CMAKE_CURRENT_BINARY_DIR}/org.kde.plasmawindowed.desktop @ONLY)
+-install(FILES ${CMAKE_CURRENT_BINARY_DIR}/org.kde.plasmawindowed.desktop DESTINATION ${KDE_INSTALL_APPDIR})
++install(TARGETS windowedplasmoid ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
++configure_file(org.kde.windowedplasmoid.desktop.cmake ${CMAKE_CURRENT_BINARY_DIR}/org.kde.windowedplasmoid.desktop @ONLY)
++install(FILES ${CMAKE_CURRENT_BINARY_DIR}/org.kde.windowedplasmoid.desktop DESTINATION ${KDE_INSTALL_APPDIR})
++
++feature_summary(WHAT ALL FATAL_ON_MISSING_REQUIRED_PACKAGES)
+diff -ruN -x build -x .git orig-windowed/main.cpp mod-windowed/main.cpp
+--- orig-windowed/main.cpp	2026-12-01 01:45:46.000000000 -0600
++++ mod-windowed/main.cpp	2026-12-15 16:12:23.363040124 -0600
+@@ -1,24 +1,33 @@
+ /*
+-    SPDX-FileCopyrightText: 2014 Bhushan Shah <bhush94@gmail.com>
+-    SPDX-FileCopyrightText: 2014 Marco Martin <notmart@gmail.com>
+-
+-    SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+-*/
++ *    SPDX-FileCopyrightText: 2014 Bhushan Shah <bhush94@gmail.com>
++ *    SPDX-FileCopyrightText: 2014 Marco Martin <notmart@gmail.com>
++ *
++ *    SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
++ */
+ 
+ #include <csignal>
++#include <memory>
+ 
+ #include <QApplication>
+ #include <QCommandLineOption>
+ #include <QCommandLineParser>
++#include <QFileInfo>
++#include <QPalette>
+ #include <QQmlDebuggingEnabler>
+ #include <QQmlEngine>
++#include <QRegularExpression>
++#include <QStandardPaths>
+ #include <QSurfaceFormat>
+ #include <QTimer>
++#include <QDir>
+ 
++#include <KColorScheme>
+ #include <KDBusService>
+ #include <KLocalizedString>
++#include <KSharedConfig>
+ #include <KSignalHandler>
+ 
++#include <Plasma/Theme>
+ #include <PlasmaQuick/PlasmaQuick>
+ 
+ #include "plasmawindowedcorona.h"
+@@ -31,11 +40,11 @@
+ 
+ int main(int argc, char **argv)
+ {
+-#if QT_CONFIG(qml_debug)
++    #if QT_CONFIG(qml_debug)
+     if (qEnvironmentVariableIsSet("PLASMA_ENABLE_QML_DEBUG")) {
+         QQmlDebuggingEnabler::enableDebugging(true);
+     }
+-#endif
++    #endif
+     QCoreApplication::setAttribute(Qt::AA_ShareOpenGLContexts);
+ 
+     QQuickWindow::setDefaultAlphaBuffer(true);
+@@ -49,56 +58,405 @@
+ 
+     QApplication app(argc, argv);
+     qunsetenv("QT_WAYLAND_DISABLE_FIXED_POSITIONS");
++    app.setApplicationName(QStringLiteral("windowedplasmoid"));
+     app.setApplicationVersion(QLatin1String(version));
+     app.setOrganizationDomain(QStringLiteral("kde.org"));
+-    app.setDesktopFileName(QStringLiteral("org.kde.plasmawindowed"));
+-    KLocalizedString::setApplicationDomain(QByteArrayLiteral("plasmawindowed"));
++    app.setDesktopFileName(QStringLiteral("org.kde.windowedplasmoid"));
++    KLocalizedString::setApplicationDomain(QByteArrayLiteral("windowedplasmoid"));
+ 
+-    KDBusService service(KDBusService::Unique);
++    KDBusService service(KDBusService::Multiple);
+ 
+     QCommandLineParser parser;
+-    parser.setApplicationDescription(i18n("Plasma Windowed"));
+-#if QT_CONFIG(qml_debug)
+-    parser.addOption(QCommandLineOption(QStringList{QStringLiteral("d"), QStringLiteral("qmljsdebugger"), i18n("Enable QML Javascript debugger")}));
+-#endif
++    parser.setApplicationDescription(i18n("Windowed Plasmoid"));
++    #if QT_CONFIG(qml_debug)
++    parser.addOption(QCommandLineOption(QStringList{QStringLiteral("d"), QStringLiteral("qmljsdebugger")}, i18n("Enable QML Javascript debugger")));
++    #endif
+     parser.addOption(
+         QCommandLineOption(QStringLiteral("statusnotifier"), i18n("Makes the plasmoid stay alive in the Notification Area, even when the window is closed.")));
++        QCommandLineOption minimizedOption(
++        QStringList() << QStringLiteral("m") << QStringLiteral("minimized"),
++                                       i18n("Start minimized to the system tray (implies --statusnotifier)."));
++    parser.addOption(minimizedOption);
++
+     QCommandLineOption shellPluginOption(QStringList() << QStringLiteral("p") << QStringLiteral("shell-plugin"),
+                                          i18n("Force loading the given shell plugin"),
+                                          QStringLiteral("plugin"),
+                                          QStringLiteral("org.kde.plasma.desktop"));
+     parser.addOption(shellPluginOption);
++
++    QCommandLineOption schemeOption(
++        QStringList() << QStringLiteral("s") << QStringLiteral("scheme"),
++                                    i18n("Force a specific color scheme configuration file (e.g., OxygenDark, BreezeDark)."),
++                                    QStringLiteral("SchemeName"));
++    parser.addOption(schemeOption);
++
++    QCommandLineOption styleOption(
++        QStringList() << QStringLiteral("t") << QStringLiteral("plasma-style"),
++        i18n("Force a specific Plasma widget style / desktop theme (e.g., BreezeDark, Oxygen, Air)."),
++        QStringLiteral("StyleName"));
++    parser.addOption(styleOption);
++
++    QCommandLineOption listStylesOption(
++        QStringLiteral("list-plasma-styles"),
++        i18n("List all available Plasma widget styles / desktop themes and exit."));
++    parser.addOption(listStylesOption);
++
++    QCommandLineOption listSchemesOption(
++        QStringLiteral("list-schemes"),
++        i18n("List all available color schemes (-s / --scheme) and exit."));
++    parser.addOption(listSchemesOption);
++
++    QCommandLineOption blurOption(
++        QStringLiteral("blur"),
++        i18n("Enable KWin background blur and contrast behind translucent Plasma styles."));
++    parser.addOption(blurOption);
++
++    QCommandLineOption noBgOption(
++        QStringLiteral("no-bg"),
++        i18n("Disable both the solid window background and Plasma SVG frame (for circular/floating desktop widgets)."));
++    parser.addOption(noBgOption);
++
++    QCommandLineOption profileOption(
++        QStringList() << QStringLiteral("P") << QStringLiteral("profile"),
++                                     i18n("Isolated config profile name so multiple instances never overwrite each other."),
++                                     QStringLiteral("ProfileName"));
++    parser.addOption(profileOption);
++
++    QCommandLineOption presetOption(
++        QStringList() << QStringLiteral("preset"),
++                                    i18n("Apply a System Monitor sensor face preset (e.g., 'Full Stats i915')."),
++                                    QStringLiteral("PresetName"));
++    parser.addOption(presetOption);
++
++    QCommandLineOption iconOption(
++        QStringList() << QStringLiteral("i") << QStringLiteral("icon"),
++                                  i18n("Override the window and system tray icon name or file path."),
++                                  QStringLiteral("IconName"));
++    parser.addOption(iconOption);
++
++    QCommandLineOption listPresetsOption(
++        QStringLiteral("list-presets"),
++                                         i18n("List all available System Monitor presets and exit."));
++    parser.addOption(listPresetsOption);
++
++    QCommandLineOption listProfilesOption(
++        QStringLiteral("list-profiles"),
++                                          i18n("List all saved windowedplasmoid profiles in ~/.config/windowedplasmoid and exit."));
++    parser.addOption(listProfilesOption);
++
+     parser.addPositionalArgument(QStringLiteral("applet"), i18n("The applet to open."));
+     parser.addPositionalArgument(QStringLiteral("args"), i18n("Arguments to pass to the plasmoid."), QStringLiteral("[args...]"));
+     parser.addOption(QCommandLineOption(QStringLiteral("smoke-test"), i18n("Internal, for testing")));
+     parser.addVersionOption();
+     parser.addHelpOption();
+-    parser.process(app);
++
++    parser.parse(QCoreApplication::arguments());
++
++    if (parser.isSet(QStringLiteral("help"))) {
++        parser.showHelp(0);
++    }
++    if (parser.isSet(QStringLiteral("version"))) {
++        parser.showVersion();
++    }
++
++    if (parser.isSet(listSchemesOption)) {
++        QTextStream out(stdout);
++        out << "Available Color Schemes (-s / --scheme):\n";
++        const QStringList baseDirs = QStandardPaths::locateAll(QStandardPaths::GenericDataLocation,
++                                                               QStringLiteral("color-schemes"),
++                                                               QStandardPaths::LocateDirectory);
++        QSet<QString> seen;
++        for (const QString &baseDir : baseDirs) {
++            QDir dir(baseDir);
++            for (const QString &file : dir.entryList(QStringList{QStringLiteral("*.colors")}, QDir::Files, QDir::Name)) {
++                QString id = file;
++                id.chop(7);
++                if (seen.contains(id)) {
++                    continue;
++                }
++                seen.insert(id);
++                KSharedConfigPtr cfg = KSharedConfig::openConfig(dir.filePath(file), KConfig::SimpleConfig);
++                const QString name = cfg->group(QStringLiteral("General")).readEntry(QStringLiteral("Name"), id);
++                out << "  \"" << name << "\"  (" << id << ")\n";
++            }
++        }
++        return 0;
++    }
++
++    if (parser.isSet(listStylesOption)) {
++        QTextStream out(stdout);
++        out << "Available Plasma Widget Styles:\n";
++        const QStringList baseDirs = QStandardPaths::locateAll(QStandardPaths::GenericDataLocation,
++                                                               QStringLiteral("plasma/desktoptheme"),
++                                                               QStandardPaths::LocateDirectory);
++        QSet<QString> seen;
++        for (const QString &baseDir : baseDirs) {
++            QDir dir(baseDir);
++            for (const QString &entry : dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
++                if (seen.contains(entry)) {
++                    continue;
++                }
++                seen.insert(entry);
++                QString displayName = entry;
++                const QString jsonPath = dir.filePath(entry + QStringLiteral("/metadata.json"));
++                if (QFileInfo::exists(jsonPath)) {
++                    QFile f(jsonPath);
++                    if (f.open(QIODevice::ReadOnly)) {
++                        const QJsonObject kplugin = QJsonDocument::fromJson(f.readAll()).object().value(QStringLiteral("KPlugin")).toObject();
++                        const QString name = kplugin.value(QStringLiteral("Name")).toString();
++                        if (!name.isEmpty()) {
++                            displayName = name;
++                        }
++                    }
++                }
++                out << "  \"" << displayName << "\"  (" << entry << ")\n";
++            }
++        }
++        return 0;
++    }
++
++    if (parser.isSet(listPresetsOption)) {
++        QTextStream out(stdout);
++        out << "Available System Monitor Presets:\n";
++        const QStringList relBases = {
++            QStringLiteral("plasma/plasmoids"),
++            QStringLiteral("plasma/ksysguard/sensorfaces")
++        };
++        QSet<QString> seen;
++        for (const QString &relBase : relBases) {
++            const QStringList baseDirs = QStandardPaths::locateAll(QStandardPaths::GenericDataLocation,
++                                                                   relBase,
++                                                                   QStandardPaths::LocateDirectory);
++            for (const QString &baseDir : baseDirs) {
++                QDir dir(baseDir);
++                for (const QString &entry : dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
++                    if (seen.contains(entry)) {
++                        continue;
++                    }
++                    QString candidate = dir.filePath(entry + QStringLiteral("/contents/config/faceproperties"));
++                    if (!QFileInfo::exists(candidate)) {
++                        candidate = dir.filePath(entry + QStringLiteral("/faceproperties"));
++                    }
++                    if (!QFileInfo::exists(candidate)) {
++                        continue;
++                    }
++                    seen.insert(entry);
++                    QString displayName = entry;
++                    const QString jsonPath = dir.filePath(entry + QStringLiteral("/metadata.json"));
++                    if (QFileInfo::exists(jsonPath)) {
++                        QFile f(jsonPath);
++                        if (f.open(QIODevice::ReadOnly)) {
++                            const QJsonObject kplugin = QJsonDocument::fromJson(f.readAll()).object().value(QStringLiteral("KPlugin")).toObject();
++                            const QString name = kplugin.value(QStringLiteral("Name")).toString();
++                            if (!name.isEmpty()) {
++                                displayName = name;
++                            }
++                        }
++                    }
++                    out << "  \"" << displayName << "\"  (" << entry << ")\n";
++                }
++            }
++        }
++        return 0;
++    }
++
++    if (parser.isSet(listProfilesOption)) {
++        QTextStream out(stdout);
++        const QString profileDir = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
++        + QStringLiteral("/windowedplasmoid");
++        out << "Saved Profiles (" << profileDir << "):\n";
++        QDir dir(profileDir);
++        const QStringList rcFiles = dir.entryList(QStringList{QStringLiteral("*rc")}, QDir::Files, QDir::Name);
++        for (const QString &file : rcFiles) {
++            if (file.endsWith(QStringLiteral("-appletsrc"))) {
++                continue;
++            }
++            QString profile = file;
++            profile.chop(2); // strip trailing "rc"
++            KSharedConfigPtr cfg = KSharedConfig::openConfig(dir.filePath(file), KConfig::SimpleConfig);
++            KConfigGroup appletsGroup(cfg, QStringLiteral("Applets"));
++            QString pluginName;
++            for (const QString &grp : appletsGroup.groupList()) {
++                pluginName = appletsGroup.group(grp).readEntry(QStringLiteral("plugin"), QString());
++                if (!pluginName.isEmpty()) {
++                    break;
++                }
++            }
++            out << "  " << profile;
++            if (!pluginName.isEmpty()) {
++                out << "  [" << pluginName << "]";
++            }
++            out << "\n";
++        }
++        return 0;
++    }
++    // 👆 END OF BLOCKS
+ 
+     if (parser.positionalArguments().isEmpty()) {
+         parser.showHelp(1);
+     }
+ 
++    // Color scheme override
++    QString schemeName = parser.isSet(schemeOption) ? parser.value(schemeOption) : QStringLiteral("OxygenDark");
++    QString schemePath = QStandardPaths::locate(QStandardPaths::GenericDataLocation,
++                                                QStringLiteral("color-schemes/") + schemeName + QStringLiteral(".colors"));
++    if (schemePath.isEmpty()) {
++        schemePath = QStandardPaths::locate(QStandardPaths::GenericDataLocation,
++                                            schemeName + QStringLiteral(".colors"));
++    }
++
++    if (!schemePath.isEmpty()) {
++        KSharedConfigPtr schemeConfig = KSharedConfig::openConfig(schemePath, KConfig::SimpleConfig);
++        QPalette customPalette = KColorScheme::createApplicationPalette(schemeConfig);
++        qApp->setPalette(customPalette);
++        qApp->setProperty("KDE_COLOR_SCHEME_PATH", schemePath);
++    } else {
++        KSharedConfigPtr globalConfig = KSharedConfig::openConfig(QStringLiteral("kdeglobals"));
++        QPalette systemPalette = KColorScheme::createApplicationPalette(globalConfig);
++        qApp->setPalette(systemPalette);
++    }
++
++    if (parser.isSet(blurOption)) {
++        qputenv("WINDOWEDPLASMOID_BLUR", QByteArrayLiteral("1"));
++    }
++    if (parser.isSet(noBgOption)) {
++        qputenv("WINDOWEDPLASMOID_NO_BG", QByteArrayLiteral("1"));
++    }
++
++    // Per-instance Plasma Style (desktoptheme) override via isolated XDG_CONFIG_HOME plasmarc
++    std::unique_ptr<Plasma::Theme> customPlasmaTheme;
++    if (parser.isSet(styleOption)) {
++        QString styleName = parser.value(styleOption).trimmed();
++        if (!styleName.isEmpty()) {
++            // Resolve either exact folder ID, case-insensitive folder ID, or metadata.json KPlugin.Name
++            const QStringList themeBaseDirs = QStandardPaths::locateAll(
++                QStandardPaths::GenericDataLocation,
++                QStringLiteral("plasma/desktoptheme"),
++                QStandardPaths::LocateDirectory);
++            QString resolvedStyleId;
++            for (const QString &baseDir : themeBaseDirs) {
++                QDir dir(baseDir);
++                for (const QString &entry : dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
++                    if (entry.compare(styleName, Qt::CaseInsensitive) == 0) {
++                        resolvedStyleId = entry;
++                        break;
++                    }
++                    const QString jsonPath = dir.filePath(entry + QStringLiteral("/metadata.json"));
++                    if (QFileInfo::exists(jsonPath)) {
++                        QFile f(jsonPath);
++                        if (f.open(QIODevice::ReadOnly)) {
++                            const QString displayName = QJsonDocument::fromJson(f.readAll())
++                                .object().value(QStringLiteral("KPlugin")).toObject()
++                                .value(QStringLiteral("Name")).toString();
++                            if (!displayName.isEmpty() && displayName.compare(styleName, Qt::CaseInsensitive) == 0) {
++                                resolvedStyleId = entry;
++                                break;
++                            }
++                        }
++                    }
++                }
++                if (!resolvedStyleId.isEmpty()) {
++                    break;
++                }
++            }
++            if (!resolvedStyleId.isEmpty()) {
++                styleName = resolvedStyleId;
++            }
++            const QString realConfigDir = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
++            QString safeStyleDir = styleName;
++            safeStyleDir.replace(QRegularExpression(QStringLiteral("[^a-zA-Z0-9_.-]")), QStringLiteral("_"));
++            const QString styleOverlayDir = realConfigDir + QStringLiteral("/windowedplasmoid/styles/") + safeStyleDir;
++            QDir().mkpath(styleOverlayDir);
++
++            // Keep overlay clean: only link kdeglobals (unless -s overrides it) and windowedplasmoid profiles
++            for (const QString &keep : {QStringLiteral("kdeglobals"), QStringLiteral("windowedplasmoid")}) {
++                const QString srcItem = realConfigDir + QLatin1Char('/') + keep;
++                const QString dstItem = styleOverlayDir + QLatin1Char('/') + keep;
++                if (QFileInfo::exists(srcItem) && !QFileInfo::exists(dstItem)) {
++                    QFile::link(srcItem, dstItem);
++                }
++            }
++
++            // Write isolated plasmarc with [Theme] name=<styleName> for KSvg::ImageSet and Plasma::Theme
++            KSharedConfigPtr isolatedPlasmaRc = KSharedConfig::openConfig(
++                styleOverlayDir + QStringLiteral("/plasmarc"), KConfig::SimpleConfig);
++            isolatedPlasmaRc->group(QStringLiteral("Theme")).writeEntry(QStringLiteral("name"), styleName);
++            isolatedPlasmaRc->sync();
++
++            qputenv("XDG_CONFIG_HOME", styleOverlayDir.toUtf8());
++            qputenv("WINDOWEDPLASMOID_PLASMA_STYLE", styleName.toUtf8());
++
++            // Apply either explicit -s <Scheme> or the Plasma Style's own colors file
++            const QString activeColors = parser.isSet(schemeOption)
++                ? schemePath
++                : QStandardPaths::locate(QStandardPaths::GenericDataLocation,
++                                         QStringLiteral("plasma/desktoptheme/") + styleName + QStringLiteral("/colors"));
++            if (!activeColors.isEmpty()) {
++                KSharedConfigPtr themeCfg = KSharedConfig::openConfig(activeColors, KConfig::SimpleConfig);
++                qApp->setPalette(KColorScheme::createApplicationPalette(themeCfg));
++                qApp->setProperty("KDE_COLOR_SCHEME_PATH", activeColors);
++                if (parser.isSet(schemeOption)) {
++                    const QString overlayGlobals = styleOverlayDir + QStringLiteral("/kdeglobals");
++                    QFile::remove(overlayGlobals);
++                    QFile::copy(activeColors, overlayGlobals);
++                }
++            }
++
++            customPlasmaTheme = std::make_unique<Plasma::Theme>();
++            customPlasmaTheme->setUseGlobalSettings(false);
++            customPlasmaTheme->setThemeName(styleName);
++        }
++    }
++
++    // Isolate config files per instance/profile/preset
++    const QStringList arguments = parser.positionalArguments();
++    const QString presetName = parser.value(presetOption);
++    QString profileName = parser.value(profileOption);
++
++    if (profileName.isEmpty()) {
++        profileName = !presetName.isEmpty() ? presetName : QFileInfo(arguments.first()).fileName();
++    }
++    profileName.replace(QRegularExpression(QStringLiteral("[^a-zA-Z0-9_.-]")), QStringLiteral("_"));
++
++    // Ensure ~/.config/windowedplasmoid exists
++    const QString configSubDir = QStringLiteral("windowedplasmoid");
++    QDir(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)).mkpath(configSubDir);
++
++    const QString mainRcName = QStringLiteral("%1/%2rc").arg(configSubDir, profileName);
++    const QString appletsRcName = QStringLiteral("%1/%2-appletsrc").arg(configSubDir, profileName);
++
++    // Redirects KSharedConfig::openConfig() and applet->config() into ~/.config/windowedplasmoid/
++    KSharedConfig::setMainConfigName(mainRcName);
++
+     auto engine = PlasmaQuick::globalEngine();
+     bool hasWarning = false;
+     QObject::connect(engine.get(), &QQmlEngine::warnings, &app, [&hasWarning](const QList<QQmlError> & /*warnings*/) {
+         hasWarning = true;
+     });
+ 
+-    auto corona = std::make_unique<PlasmaWindowedCorona>(parser.value(shellPluginOption));
++    auto corona = std::make_unique<PlasmaWindowedCorona>(parser.value(shellPluginOption), appletsRcName);
++    corona->setProfileName(profileName);
++
++    if (parser.isSet(iconOption)) {
++        corona->setOverrideIcon(parser.value(iconOption));
++    }
++
++    if (!presetName.isEmpty()) {
++        corona->setPresetName(presetName);
++    }
+ 
+-    const QStringList arguments = parser.positionalArguments();
+     QVariantList args;
+     QStringList::const_iterator constIterator = arguments.constBegin() + 1;
+     for (; constIterator != arguments.constEnd(); ++constIterator) {
+         args << (*constIterator);
+     }
+-    corona->setHasStatusNotifier(parser.isSet(QStringLiteral("statusnotifier")));
++    const bool startMinimized = parser.isSet(minimizedOption);
++    corona->setHasStatusNotifier(parser.isSet(QStringLiteral("statusnotifier")) || startMinimized);
++    corona->setStartMinimized(startMinimized);
+     corona->loadApplet(arguments.first(), args);
+ 
+     app.connect(&service, &KDBusService::activateRequested, corona.get(), &PlasmaWindowedCorona::activateRequested);
+ 
+-    // Quit on SIGTERM to properly save gcov results
+     KSignalHandler::self()->watchSignal(SIGTERM);
+     app.connect(KSignalHandler::self(), &KSignalHandler::signalReceived, &app, [&app](int signal) {
+         if (signal == SIGTERM) [[likely]] {
+diff -ruN -x build -x .git orig-windowed/org.kde.plasmawindowed.desktop.cmake mod-windowed/org.kde.plasmawindowed.desktop.cmake
+--- orig-windowed/org.kde.plasmawindowed.desktop.cmake	2026-12-01 01:45:46.000000000 -0600
++++ mod-windowed/org.kde.plasmawindowed.desktop.cmake	1969-12-31 18:00:00.000000000 -0600
+@@ -1,128 +0,0 @@
+-[Desktop Entry]
+-Name=Plasma Windowed
+-Name[ar]=بلازما المؤطرة
+-Name[az]=Pəncərədə Plasma
+-Name[be]=Плазмоіды як праграмы
+-Name[bg]=Plasma уиджети в самостоятелен прозорец
+-Name[bs]=Plazma uprozorena
+-Name[ca]=Plasma amb finestres
+-Name[ca@valencia]=Plasma amb finestres
+-Name[cs]=Plasma v okně
+-Name[da]=Plasma i vinduestilstand
+-Name[de]=Plasma-Fenster
+-Name[el]=Plasma σε παράθυρα
+-Name[en_GB]=Plasma Windowed
+-Name[eo]=Plasma Enfenestra
+-Name[es]=Plasma en ventanas
+-Name[et]=Akendesse paigutatud Plasma
+-Name[eu]=Plasma leihoetan
+-Name[fi]=Ikkunoitu Plasma
+-Name[fr]=Plasma fenêtré
+-Name[gl]=Plasma en xanelas
+-Name[he]=פלזמה בחלונות
+-Name[hi]=प्लाज़्मा विंडोड
+-Name[hu]=Ablakban futtatott plazma
+-Name[ia]=Plasma Windowed (in fenestras)
+-Name[id]=Perjendelaan Plasma
+-Name[is]=Plasma í gluggum
+-Name[it]=Plasma a finestre
+-Name[ja]=ウインドウ化された Plasma
+-Name[ka]=Plasma ფანჯარაში
+-Name[ko]=창 모드 Plasma
+-Name[lt]=Languota Plasma
+-Name[lv]=Plasma Windowed
+-Name[ml]=പ്ലാസ്മ ജാലകീകരിച്ചത്
+-Name[nb]=Plasma i vindu
+-Name[nds]=Plasma-Finstern
+-Name[nl]=Plasma weergegeven in vensters
+-Name[nn]=Plasma i vindauge
+-Name[pa]=ਪਲਾਜ਼ਮਾ ਵਿੰਡੋ
+-Name[pl]=Okienkowa Plazma
+-Name[pt]=Plasma em Janelas
+-Name[pt_BR]=Plasma em janelas
+-Name[ro]=Plasma în fereastră
+-Name[ru]=Plasma в окне
+-Name[sa]=प्लाज्मा गवाक्षयुक्त
+-Name[sk]=Plasma v okne
+-Name[sl]=Okenski način Plasma
+-Name[sr]=Плазма у прозору
+-Name[sr@ijekavian]=Плазма у прозору
+-Name[sr@ijekavianlatin]=Plasma u prozoru
+-Name[sr@latin]=Plasma u prozoru
+-Name[sv]=Plasma i fönster
+-Name[ta]=சாளர பிளாஸ்மாய்டுகள்
+-Name[th]=หน้าต่าง Plasma
+-Name[tr]=Plasma Penceresi
+-Name[ug]=Plasma كۆزنەك
+-Name[uk]=Плазма у вікні
+-Name[vi]=Plasma cửa sổ hoá
+-Name[zh_CN]=窗口化 Plasma
+-Name[zh_TW]=Plasma 視窗
+-Comment=Run Plasmoids as simple applications
+-Comment[ar]=شغل بلازمويد كتطبيق بسيط
+-Comment[az]=Plasma əlavəsini adi tətbiq kimi başlatmaq
+-Comment[be]=Запуск плазмоідаў як простых праграм
+-Comment[bg]=Стартиране на уиджетите на Plasma като прости приложения
+-Comment[bs]=Pokreni plazmoide kao običnu aplikaciju
+-Comment[ca]=Executa els plasmoides com a simples aplicacions
+-Comment[ca@valencia]=Executa els plasmoides com a simples aplicacions
+-Comment[cs]=Spouštějte Plasmoidy jako prosté aplikace
+-Comment[da]=Kør plasmoids som simple programmer
+-Comment[de]=Ausführung von Plasmoiden als einfache Anwendungen
+-Comment[el]=Εκτέλεση των πλασμοειδών ως απλές εφαρμογές
+-Comment[en_GB]=Run Plasmoids as simple applications
+-Comment[eo]=Ruligi Plasmoidojn kiel simplaj aplikaĵoj
+-Comment[es]=Ejecutar plasmoides como aplicaciones simples
+-Comment[et]=Plasmoidide käivitamine tavaliste rakendustena
+-Comment[eu]=Exekutatu Plasmoideak aplikazio arrunt gisa
+-Comment[fi]=Suorita plasmoideja sovelluksina
+-Comment[fr]=Lancer les plasmoïdes comme de simples applications
+-Comment[gl]=Executar trebellos como aplicacións sinxelas.
+-Comment[he]=הצגת Plasmoids כיישומים פשוטים
+-Comment[hi]=प्लाज़्मोइड को सरल अनुप्रयोगों के रूप में चलाएँ
+-Comment[hu]=Plasmoidok futtatása egyszerű alkalmazásként
+-Comment[ia]=Executa Plasmoids como applicationes simple
+-Comment[id]=Menjalankan Plasmoids sebagai aplikasi sederhana
+-Comment[is]=Keyra Plasma-græjur sem einföld forrit
+-Comment[it]=Esegui i plasmoidi come semplici applicazioni
+-Comment[ja]=Plasmoid を単純なアプリケーションとして実行
+-Comment[ka]=პლაზმოიდების ცალკე აპლიკაციებად გაშვება
+-Comment[ko]=Plasmoid를 간단한 앱으로 실행
+-Comment[lt]=Paleisti Plasma įskiepius kaip paprastas programas
+-Comment[lv]=Palaist plazmoīdus kā vienkāršas programmas
+-Comment[ml]=ലളിതമായ ആപ്ലിക്കേഷനുകളായി പ്ലാസ്മോയിഡുകൾ പ്രവർത്തിപ്പിക്കുക
+-Comment[nb]=Kjør skjermelement som enkle programmer
+-Comment[nds]=Plasma-Lüttprogrammen as eenfach Programmen utföhren
+-Comment[nl]=Plasmoids uitvoeren als eenvoudige toepassingen
+-Comment[nn]=Køyr skjermelement som enkle program
+-Comment[pa]=ਪਲਾਜ਼ਮੋਡ ਨੂੰ ਸਰਲ ਐਪਲੀਕੇਸ਼ਨਾਂ ਵਜੋਂ ਚਲਾਓ
+-Comment[pl]=Uruchamia Plazmoidy jako proste aplikacje
+-Comment[pt]=Executar os plasmóides como aplicações simples
+-Comment[pt_BR]=Executa os plasmoides como aplicativos simples
+-Comment[ro]=Rulează plasmoizi ca simple aplicații
+-Comment[ru]=Запуск виджетов Plasma в качестве оконных приложений
+-Comment[sa]=प्लाज्मोइड्स् सरल-अनुप्रयोगरूपेण चालयन्तु
+-Comment[sk]=Spúšťať Plazmoidy ako jednoduché aplikácie
+-Comment[sl]=Zaganjajte Plasmoide kot preproste programe
+-Comment[sr]=Извршавање плазмоида као простих програма
+-Comment[sr@ijekavian]=Извршавање плазмоида као простих програма
+-Comment[sr@ijekavianlatin]=Izvršavanje plazmoida kao prostih programa
+-Comment[sr@latin]=Izvršavanje plazmoida kao prostih programa
+-Comment[sv]=Kör Plasmoider som enkla program
+-Comment[ta]=பிளாஸ்மாய்டுகளை தனிப்பட்ட செயலிகளாக இயக்கும்
+-Comment[th]=เรียกใช้ Plasmoid เป็นแอปพลิเคชันง่ายๆ
+-Comment[tr]=Plasmoid’leri basit uygulamalar olarak çalıştırın
+-Comment[ug]=Plasma نى ئادەتتىكى پىروگراممىدەك ئىجرا قىلىدۇ
+-Comment[uk]=Запуск плазмоїдів як простих програм
+-Comment[vi]=Chạy các Plasmoid như các ứng dụng đơn giản
+-Comment[zh_CN]=将小部件当作简单应用程序运行
+-Comment[zh_TW]=以簡單應用程式執行 Plasma 小元件
+-
+-Exec=@CMAKE_INSTALL_PREFIX@/bin/plasmawindowed
+-Terminal=false
+-NoDisplay=true
+-Icon=plasma
+-Type=Application
+-X-DBUS-StartupType=Unique
+-InitialPreference=1
+-X-KDE-Wayland-Interfaces=org_kde_plasma_window_management,org_kde_kwin_keystate,zkde_screencast_unstable_v1,org_kde_plasma_activation_feedback
+diff -ruN -x build -x .git orig-windowed/org.kde.windowedplasmoid.desktop.cmake mod-windowed/org.kde.windowedplasmoid.desktop.cmake
+--- orig-windowed/org.kde.windowedplasmoid.desktop.cmake	1969-12-31 18:00:00.000000000 -0600
++++ mod-windowed/org.kde.windowedplasmoid.desktop.cmake	2026-12-15 15:24:53.000000000 -0600
+@@ -0,0 +1,128 @@
++[Desktop Entry]
++Name=WindowedPlasmoid
++Name[ar]=بلازما المؤطرة
++Name[az]=Pəncərədə Plasma
++Name[be]=Плазмоіды як праграмы
++Name[bg]=Plasma уиджети в самостоятелен прозорец
++Name[bs]=Plazma uprozorena
++Name[ca]=Plasma amb finestres
++Name[ca@valencia]=Plasma amb finestres
++Name[cs]=Plasma v okně
++Name[da]=Plasma i vinduestilstand
++Name[de]=Plasma-Fenster
++Name[el]=Plasma σε παράθυρα
++Name[en_GB]=Plasma Windowed
++Name[eo]=Plasma Enfenestra
++Name[es]=Plasma en ventanas
++Name[et]=Akendesse paigutatud Plasma
++Name[eu]=Plasma leihoetan
++Name[fi]=Ikkunoitu Plasma
++Name[fr]=Plasma fenêtré
++Name[gl]=Plasma en xanelas
++Name[he]=פלזמה בחלונות
++Name[hi]=प्लाज़्मा विंडोड
++Name[hu]=Ablakban futtatott plazma
++Name[ia]=Plasma Windowed (in fenestras)
++Name[id]=Perjendelaan Plasma
++Name[is]=Plasma í gluggum
++Name[it]=Plasma a finestre
++Name[ja]=ウインドウ化された Plasma
++Name[ka]=Plasma ფანჯარაში
++Name[ko]=창 모드 Plasma
++Name[lt]=Languota Plasma
++Name[lv]=Plasma Windowed
++Name[ml]=പ്ലാസ്മ ജാലകീകരിച്ചത്
++Name[nb]=Plasma i vindu
++Name[nds]=Plasma-Finstern
++Name[nl]=Plasma weergegeven in vensters
++Name[nn]=Plasma i vindauge
++Name[pa]=ਪਲਾਜ਼ਮਾ ਵਿੰਡੋ
++Name[pl]=Okienkowa Plazma
++Name[pt]=Plasma em Janelas
++Name[pt_BR]=Plasma em janelas
++Name[ro]=Plasma în fereastră
++Name[ru]=Plasma в окне
++Name[sa]=प्लाज्मा गवाक्षयुक्त
++Name[sk]=Plasma v okne
++Name[sl]=Okenski način Plasma
++Name[sr]=Плазма у прозору
++Name[sr@ijekavian]=Плазма у прозору
++Name[sr@ijekavianlatin]=Plasma u prozoru
++Name[sr@latin]=Plasma u prozoru
++Name[sv]=Plasma i fönster
++Name[ta]=சாளர பிளாஸ்மாய்டுகள்
++Name[th]=หน้าต่าง Plasma
++Name[tr]=Plasma Penceresi
++Name[ug]=Plasma كۆزنەك
++Name[uk]=Плазма у вікні
++Name[vi]=Plasma cửa sổ hoá
++Name[zh_CN]=窗口化 Plasma
++Name[zh_TW]=Plasma 視窗
++Comment=Run Plasmoids as simple applications
++Comment[ar]=شغل بلازمويد كتطبيق بسيط
++Comment[az]=Plasma əlavəsini adi tətbiq kimi başlatmaq
++Comment[be]=Запуск плазмоідаў як простых праграм
++Comment[bg]=Стартиране на уиджетите на Plasma като прости приложения
++Comment[bs]=Pokreni plazmoide kao običnu aplikaciju
++Comment[ca]=Executa els plasmoides com a simples aplicacions
++Comment[ca@valencia]=Executa els plasmoides com a simples aplicacions
++Comment[cs]=Spouštějte Plasmoidy jako prosté aplikace
++Comment[da]=Kør plasmoids som simple programmer
++Comment[de]=Ausführung von Plasmoiden als einfache Anwendungen
++Comment[el]=Εκτέλεση των πλασμοειδών ως απλές εφαρμογές
++Comment[en_GB]=Run Plasmoids as simple applications
++Comment[eo]=Ruligi Plasmoidojn kiel simplaj aplikaĵoj
++Comment[es]=Ejecutar plasmoides como aplicaciones simples
++Comment[et]=Plasmoidide käivitamine tavaliste rakendustena
++Comment[eu]=Exekutatu Plasmoideak aplikazio arrunt gisa
++Comment[fi]=Suorita plasmoideja sovelluksina
++Comment[fr]=Lancer les plasmoïdes comme de simples applications
++Comment[gl]=Executar trebellos como aplicacións sinxelas.
++Comment[he]=הצגת Plasmoids כיישומים פשוטים
++Comment[hi]=प्लाज़्मोइड को सरल अनुप्रयोगों के रूप में चलाएँ
++Comment[hu]=Plasmoidok futtatása egyszerű alkalmazásként
++Comment[ia]=Executa Plasmoids como applicationes simple
++Comment[id]=Menjalankan Plasmoids sebagai aplikasi sederhana
++Comment[is]=Keyra Plasma-græjur sem einföld forrit
++Comment[it]=Esegui i plasmoidi come semplici applicazioni
++Comment[ja]=Plasmoid を単純なアプリケーションとして実行
++Comment[ka]=პლაზმოიდების ცალკე აპლიკაციებად გაშვება
++Comment[ko]=Plasmoid를 간단한 앱으로 실행
++Comment[lt]=Paleisti Plasma įskiepius kaip paprastas programas
++Comment[lv]=Palaist plazmoīdus kā vienkāršas programmas
++Comment[ml]=ലളിതമായ ആപ്ലിക്കേഷനുകളായി പ്ലാസ്മോയിഡുകൾ പ്രവർത്തിപ്പിക്കുക
++Comment[nb]=Kjør skjermelement som enkle programmer
++Comment[nds]=Plasma-Lüttprogrammen as eenfach Programmen utföhren
++Comment[nl]=Plasmoids uitvoeren als eenvoudige toepassingen
++Comment[nn]=Køyr skjermelement som enkle program
++Comment[pa]=ਪਲਾਜ਼ਮੋਡ ਨੂੰ ਸਰਲ ਐਪਲੀਕੇਸ਼ਨਾਂ ਵਜੋਂ ਚਲਾਓ
++Comment[pl]=Uruchamia Plazmoidy jako proste aplikacje
++Comment[pt]=Executar os plasmóides como aplicações simples
++Comment[pt_BR]=Executa os plasmoides como aplicativos simples
++Comment[ro]=Rulează plasmoizi ca simple aplicații
++Comment[ru]=Запуск виджетов Plasma в качестве оконных приложений
++Comment[sa]=प्लाज्मोइड्स् सरल-अनुप्रयोगरूपेण चालयन्तु
++Comment[sk]=Spúšťať Plazmoidy ako jednoduché aplikácie
++Comment[sl]=Zaganjajte Plasmoide kot preproste programe
++Comment[sr]=Извршавање плазмоида као простих програма
++Comment[sr@ijekavian]=Извршавање плазмоида као простих програма
++Comment[sr@ijekavianlatin]=Izvršavanje plazmoida kao prostih programa
++Comment[sr@latin]=Izvršavanje plazmoida kao prostih programa
++Comment[sv]=Kör Plasmoider som enkla program
++Comment[ta]=பிளாஸ்மாய்டுகளை தனிப்பட்ட செயலிகளாக இயக்கும்
++Comment[th]=เรียกใช้ Plasmoid เป็นแอปพลิเคชันง่ายๆ
++Comment[tr]=Plasmoid’leri basit uygulamalar olarak çalıştırın
++Comment[ug]=Plasma نى ئادەتتىكى پىروگراممىدەك ئىجرا قىلىدۇ
++Comment[uk]=Запуск плазмоїдів як простих програм
++Comment[vi]=Chạy các Plasmoid như các ứng dụng đơn giản
++Comment[zh_CN]=将小部件当作简单应用程序运行
++Comment[zh_TW]=以簡單應用程式執行 Plasma 小元件
++
++Exec=@CMAKE_INSTALL_PREFIX@/bin/windowedplasmoid
++Terminal=false
++NoDisplay=true
++Icon=plasma
++Type=Application
++X-DBUS-StartupType=Multi
++InitialPreference=1
++X-KDE-Wayland-Interfaces=org_kde_plasma_window_management,org_kde_kwin_keystate,zkde_screencast_unstable_v1,org_kde_plasma_activation_feedback
+diff -ruN -x build -x .git orig-windowed/plasmawindowedcorona.cpp mod-windowed/plasmawindowedcorona.cpp
+--- orig-windowed/plasmawindowedcorona.cpp	2026-12-01 01:45:46.000000000 -0600
++++ mod-windowed/plasmawindowedcorona.cpp	2026-12-15 15:24:53.000000000 -0600
+@@ -1,44 +1,247 @@
+ /*
+-    SPDX-FileCopyrightText: 2014 Bhushan Shah <bhush94@gmail.com>
+-    SPDX-FileCopyrightText: 2014 Marco Martin <notmart@gmail.com>
+-
+-    SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+-*/
++ *    SPDX-FileCopyrightText: 2014 Bhushan Shah <bhush94@gmail.com>
++ *    SPDX-FileCopyrightText: 2014 Marco Martin <notmart@gmail.com>
++ *
++ *    SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
++ */
+ 
+ #include "plasmawindowedcorona.h"
+ #include "plasmawindowedview.h"
+ #include <QAction>
+ #include <QCommandLineParser>
+ #include <QDebug>
++#include <QDir>
++#include <QStandardPaths>
++#include <QCoreApplication>
++#include <cstdlib>
++#include <KPluginMetaData>
+ 
+ #include <KActionCollection>
++#include <KConfigGroup>
++#include <KDesktopFile>
+ #include <KLocalizedString>
++#include <KSharedConfig>
+ 
+ #include <KPackage/Package>
+ #include <KPackage/PackageLoader>
+ #include <Plasma/PluginLoader>
+ 
++#include <QJsonDocument>
++#include <QJsonObject>
++
+ using namespace Qt::StringLiterals;
+ 
+-PlasmaWindowedCorona::PlasmaWindowedCorona(const QString &shell, QObject *parent)
+-    : Plasma::Corona(parent)
++namespace
++{
++    void copyConfigGroupRecursive(const KConfigGroup &src, KConfigGroup &dst)
++    {
++        const QMap<QString, QString> entries = src.entryMap();
++        for (auto it = entries.cbegin(); it != entries.cend(); ++it) {
++            dst.writeEntry(it.key(), it.value());
++        }
++        const QStringList subGroups = src.groupList();
++        for (const QString &subGroupName : subGroups) {
++            KConfigGroup srcSub(&src, subGroupName);
++            KConfigGroup dstSub(&dst, subGroupName);
++            copyConfigGroupRecursive(srcSub, dstSub);
++        }
++    }
++
++    QString resolvePresetPath(const QString &presetName, QString &resolvedId)
++    {
++        // Search both plasma/plasmoids/<id>/contents/config/faceproperties and plasma/ksysguard/sensorfaces/<id>/faceproperties
++        const QStringList relBases = {
++            QStringLiteral("plasma/plasmoids"),
++            QStringLiteral("plasma/ksysguard/sensorfaces")
++        };
++
++        for (const QString &relBase : relBases) {
++            const QStringList baseDirs = QStandardPaths::locateAll(QStandardPaths::GenericDataLocation,
++                                                                   relBase,
++                                                                   QStandardPaths::LocateDirectory);
++            for (const QString &baseDir : baseDirs) {
++                QDir dir(baseDir);
++                for (const QString &entry : dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
++                    QString candidate = dir.filePath(entry + QStringLiteral("/contents/config/faceproperties"));
++                    if (!QFileInfo::exists(candidate)) {
++                        candidate = dir.filePath(entry + QStringLiteral("/faceproperties"));
++                    }
++                    if (!QFileInfo::exists(candidate)) {
++                        continue;
++                    }
++
++                    // 1. Match by folder ID (e.g. "org.kde.plasma.systemmonitor.fullstatsi915")
++                    if (entry.compare(presetName, Qt::CaseInsensitive) == 0) {
++                        resolvedId = entry;
++                        return candidate;
++                    }
++
++                    // 2. Match by KPlugin.Name or KPlugin.Id inside metadata.json
++                    const QString jsonPath = dir.filePath(entry + QStringLiteral("/metadata.json"));
++                    if (QFileInfo::exists(jsonPath)) {
++                        QFile f(jsonPath);
++                        if (f.open(QIODevice::ReadOnly)) {
++                            const QJsonObject root = QJsonDocument::fromJson(f.readAll()).object();
++                            const QJsonObject kplugin = root.value(QStringLiteral("KPlugin")).toObject();
++                            const QString name = kplugin.value(QStringLiteral("Name")).toString();
++                            const QString id = kplugin.value(QStringLiteral("Id")).toString();
++                            if (name.compare(presetName, Qt::CaseInsensitive) == 0
++                                || (!id.isEmpty() && id.compare(presetName, Qt::CaseInsensitive) == 0)) {
++                                resolvedId = id.isEmpty() ? entry : id;
++                            return candidate;
++                                }
++                        }
++                    }
++                }
++            }
++        }
++        return {};
++    }
++} // namespace
++
++PlasmaWindowedCorona::PlasmaWindowedCorona(const QString &shell, const QString &appletsRcName, QObject *parent)
++: Plasma::Corona(parent)
++, m_appletsRcName(appletsRcName)
+ {
+     KPackage::Package package = KPackage::PackageLoader::self()->loadPackage(QStringLiteral("Plasma/Shell"));
+     package.setPath(shell);
+     setKPackage(package);
+-    // QMetaObject::invokeMethod(this, "load", Qt::QueuedConnection);
+     load();
+ }
+ 
++void PlasmaWindowedCorona::setProfileName(const QString &profile)
++{
++    m_profileName = profile;
++}
++
++void PlasmaWindowedCorona::setPresetName(const QString &preset)
++{
++    m_presetName = preset;
++}
++
++void PlasmaWindowedCorona::applySystemMonitorPreset(KConfigGroup &appletConfig, const QString &presetName)
++{
++    QString presetId;
++    const QString facePropsPath = resolvePresetPath(presetName, presetId);
++    if (facePropsPath.isEmpty()) {
++        qWarning() << "Could not find System Monitor preset:" << presetName;
++        return;
++    }
++
++    // 👇 ADD THIS BLOCK RIGHT HERE:
++    // facePropsPath ends in ".../<presetDir>/contents/config/faceproperties" (or ".../<presetDir>/faceproperties")
++    QDir presetDir = QFileInfo(facePropsPath).dir();
++    if (presetDir.dirName() == QStringLiteral("config")) {
++        presetDir.cdUp(); // config -> contents
++        presetDir.cdUp(); // contents -> <presetDir>
++    }
++    const QString metaJsonPath = presetDir.filePath(QStringLiteral("metadata.json"));
++    if (QFileInfo::exists(metaJsonPath)) {
++        QFile f(metaJsonPath);
++        if (f.open(QIODevice::ReadOnly)) {
++            const QJsonObject kplugin = QJsonDocument::fromJson(f.readAll()).object().value(QStringLiteral("KPlugin")).toObject();
++            const QString iconName = kplugin.value(QStringLiteral("Icon")).toString();
++            if (!iconName.isEmpty()) {
++                m_presetIcon = iconName;
++            }
++        }
++    }
++    // END OF BLOCK
++
++    KSharedConfigPtr presetConfig = KSharedConfig::openConfig(facePropsPath, KConfig::SimpleConfig);
++
++    // Clear old sensor/appearance groups so sensors from a previous preset don't linger
++    appletConfig.deleteGroup(QStringLiteral("Appearance"));
++    appletConfig.deleteGroup(QStringLiteral("Sensors"));
++
++    if (presetConfig->hasGroup(QStringLiteral("Config"))) {
++        KConfigGroup srcCfg(presetConfig, QStringLiteral("Config"));
++        KConfigGroup dstApp(&appletConfig, QStringLiteral("Appearance"));
++        KConfigGroup dstSensors(&appletConfig, QStringLiteral("Sensors"));
++
++        const QString chartFace = srcCfg.readEntry(QStringLiteral("chartFace"), QString());
++        if (!chartFace.isEmpty()) {
++            dstApp.writeEntry(QStringLiteral("chartFace"), chartFace);
++        }
++        if (srcCfg.hasKey(QStringLiteral("title"))) {
++            dstApp.writeEntry(QStringLiteral("title"), srcCfg.readEntry(QStringLiteral("title"), QString()));
++        }
++        if (srcCfg.hasKey(QStringLiteral("showTitle"))) {
++            dstApp.writeEntry(QStringLiteral("showTitle"), srcCfg.readEntry(QStringLiteral("showTitle"), true));
++        }
++
++        for (const QString &sensorKey : {QStringLiteral("highPrioritySensorIds"), QStringLiteral("lowPrioritySensorIds"), QStringLiteral("totalSensors")}) {
++            if (srcCfg.hasKey(sensorKey)) {
++                dstSensors.writeEntry(sensorKey, srcCfg.readEntry(sensorKey, QString()));
++            }
++        }
++
++        // Map [FaceConfig] -> [<chartFace>][General]
++        if (!chartFace.isEmpty() && presetConfig->hasGroup(QStringLiteral("FaceConfig"))) {
++            KConfigGroup srcFace(presetConfig, QStringLiteral("FaceConfig"));
++            KConfigGroup dstFaceRoot(&appletConfig, chartFace);
++            KConfigGroup dstFaceGen(&dstFaceRoot, QStringLiteral("General"));
++            copyConfigGroupRecursive(srcFace, dstFaceGen);
++        }
++    }
++
++    for (const QString &extraGroup : {QStringLiteral("SensorColors"), QStringLiteral("SensorLabels")}) {
++        if (presetConfig->hasGroup(extraGroup)) {
++            KConfigGroup srcExtra(presetConfig, extraGroup);
++            KConfigGroup dstExtra(&appletConfig, extraGroup);
++            copyConfigGroupRecursive(srcExtra, dstExtra);
++        }
++    }
++
++    // Fallback: KDE's preset saver omits [SensorLabels] from faceproperties.
++    // Scan plasma-org.kde.plasma.desktop-appletsrc by Appearance/title to recover them on first run.
++    if (!appletConfig.hasGroup(QStringLiteral("SensorLabels"))) {
++        KSharedConfigPtr desktopRc = KSharedConfig::openConfig(
++            QStringLiteral("plasma-org.kde.plasma.desktop-appletsrc"), KConfig::SimpleConfig);
++        KConfigGroup containments(desktopRc, QStringLiteral("Containments"));
++
++        for (const QString &cid : containments.groupList()) {
++            KConfigGroup applets = containments.group(cid).group(QStringLiteral("Applets"));
++            for (const QString &aid : applets.groupList()) {
++                KConfigGroup cfg = applets.group(aid).group(QStringLiteral("Configuration"));
++                const QString appTitle = cfg.group(QStringLiteral("Appearance")).readEntry(QStringLiteral("title"), QString());
++                if (appTitle.compare(presetName, Qt::CaseInsensitive) == 0 && cfg.hasGroup(QStringLiteral("SensorLabels"))) {
++                    KConfigGroup srcLabels(&cfg, QStringLiteral("SensorLabels"));
++                    KConfigGroup dstLabels(&appletConfig, QStringLiteral("SensorLabels"));
++                    copyConfigGroupRecursive(srcLabels, dstLabels);
++
++                    // Also heal the preset's faceproperties file so future WP profiles get labels even if the desktop widget is removed
++                    KConfigGroup presetLabels(presetConfig, QStringLiteral("SensorLabels"));
++                    copyConfigGroupRecursive(srcLabels, presetLabels);
++                    presetConfig->sync();
++                    break;
++                }
++            }
++            if (appletConfig.hasGroup(QStringLiteral("SensorLabels"))) {
++                break;
++            }
++        }
++    }
++
++    appletConfig.writeEntry(QStringLiteral("CurrentPreset"), presetId);
++    appletConfig.sync();
++}
++
+ void PlasmaWindowedCorona::loadApplet(const QString &applet, const QVariantList &arguments)
+ {
+     if (containments().isEmpty()) {
+         return;
+     }
+ 
++    // Block Plasma Containments (e.g., org.kde.plasma.folder / desktop / panel) before loading QML
++    const KPackage::Package appletPkg = KPackage::PackageLoader::self()->loadPackage(QStringLiteral("Plasma/Applet"), applet);
++    if (appletPkg.isValid() && !appletPkg.metadata().value(QStringLiteral("X-Plasma-ContainmentType")).isEmpty()) {
++        qWarning() << "Cannot load Plasma Containment as a windowed widget:" << applet;
++        std::exit(1);
++    }
++
+     Plasma::Containment *cont = containments().constFirst();
+ 
+-    // forbid more instances per applet (todo: activate the corresponding already loaded applet)
+     for (Plasma::Applet *a : cont->applets()) {
+         if (a->pluginMetaData().pluginId() == applet) {
+             return;
+@@ -46,7 +249,10 @@
+     }
+     m_view = std::make_unique<PlasmaWindowedView>();
+     m_view->setHasStatusNotifier(m_hasStatusNotifier);
+-    m_view->show();
++    m_view->setProfileName(m_profileName);
++    if (!m_startMinimized) {
++        m_view->show();
++    }
+ 
+     KConfigGroup appletsGroup(KSharedConfig::openConfig(), QStringLiteral("Applets"));
+     QString plugin;
+@@ -55,27 +261,52 @@
+         plugin = cg.readEntry("plugin", QString());
+ 
+         if (plugin == applet) {
++            if (!m_presetName.isEmpty()) {
++                // Only look up the icon/metadata without overwriting user tweaks like showTitle=false
++                QString dummyId;
++                const QString facePropsPath = resolvePresetPath(m_presetName, dummyId);
++                if (!facePropsPath.isEmpty()) {
++                    QDir presetDir = QFileInfo(facePropsPath).dir();
++                    if (presetDir.dirName() == QStringLiteral("config")) {
++                        presetDir.cdUp();
++                        presetDir.cdUp();
++                    }
++                    const QString metaJsonPath = presetDir.filePath(QStringLiteral("metadata.json"));
++                    if (QFileInfo::exists(metaJsonPath)) {
++                        QFile f(metaJsonPath);
++                        if (f.open(QIODevice::ReadOnly)) {
++                            const QJsonObject kplugin = QJsonDocument::fromJson(f.readAll()).object().value(QStringLiteral("KPlugin")).toObject();
++                            const QString iconName = kplugin.value(QStringLiteral("Icon")).toString();
++                            if (!iconName.isEmpty()) {
++                                m_presetIcon = iconName;
++                            }
++                        }
++                    }
++                }
++            }
++
+             auto a = Plasma::PluginLoader::self()->loadApplet(applet, group.toInt(), arguments);
+             auto appletPtr = a.get();
+             if (!a) {
+                 qWarning() << "Unable to load applet" << applet << "with arguments" << arguments;
+                 m_view.reset();
++                QCoreApplication::exit(1);
+                 return;
+             }
+-            // Some applets call corona() in their restore function,
+-            // which requires a set parent.
++
+             a->setParent(this);
+             a->restore(cg);
+ 
+-            // Access a->config() before adding to containment
+-            // will cause applets to be saved in palsmawindowedrc
+-            // so applets will only be created on demand
+             KConfigGroup cg2 = a->config();
+             cont->addApplet(std::move(a));
+ 
+             m_view->setApplet(appletPtr);
++            const QString effectiveIcon = !m_overrideIcon.isEmpty() ? m_overrideIcon : m_presetIcon;
++            if (!effectiveIcon.isEmpty()) {
++                m_view->setCustomIcon(effectiveIcon);
++            }
+             return;
+-        }
++          }
+     }
+ 
+     auto a = Plasma::PluginLoader::self()->loadApplet(applet, 0, arguments);
+@@ -83,16 +314,22 @@
+     if (!a) {
+         qWarning() << "Unable to load applet" << applet << "with arguments" << arguments;
+         m_view.reset();
++        QCoreApplication::exit(1);
+         return;
+     }
+ 
+-    // Access a->config() before adding to containment
+-    // will cause applets to be saved in palsmawindowedrc
+-    // so applets will only be created on demand
+     KConfigGroup cg2 = a->config();
++    if (!m_presetName.isEmpty()) {
++        applySystemMonitorPreset(cg2, m_presetName);
++    }
+     cont->addApplet(std::move(a));
+ 
+     m_view->setApplet(appletPtr);
++    const QString effectiveIcon = !m_overrideIcon.isEmpty() ? m_overrideIcon : m_presetIcon;
++    if (!effectiveIcon.isEmpty()) {
++        m_view->setCustomIcon(effectiveIcon);
++    }
++    return;
+ }
+ 
+ void PlasmaWindowedCorona::activateRequested(const QStringList &arguments, const QString &workingDirectory)
+@@ -103,7 +340,7 @@
+     }
+ 
+     QCommandLineParser parser;
+-    parser.setApplicationDescription(i18n("Plasma Windowed"));
++    parser.setApplicationDescription(i18n("Windowed Plasmoid"));
+     parser.addOption(
+         QCommandLineOption(QStringLiteral("statusnotifier"), i18n("Makes the plasmoid stay alive in the Notification Area, even when the window is closed.")));
+     parser.addPositionalArgument(QStringLiteral("applet"), i18n("The applet to open."));
+@@ -137,14 +374,12 @@
+ QRect PlasmaWindowedCorona::screenGeometry(uint id) const
+ {
+     Q_UNUSED(id);
+-    // TODO?
+     return {};
+ }
+ 
+ void PlasmaWindowedCorona::load()
+ {
+-    /*this won't load applets, since applets are in plasmawindowedrc*/
+-    loadLayout(QStringLiteral("plasmawindowed-appletsrc"));
++    loadLayout(m_appletsRcName);
+ 
+     bool found = false;
+     for (auto c : containments()) {
+@@ -157,7 +392,7 @@
+     if (!found) {
+         qDebug() << "Loading default layout";
+         createContainment(QStringLiteral("empty"));
+-        saveLayout(QStringLiteral("plasmawindowed-appletsrc"));
++        saveLayout(m_appletsRcName);
+     }
+ 
+     for (auto c : containments()) {
+@@ -178,6 +413,16 @@
+     m_hasStatusNotifier = stay;
+ }
+ 
++void PlasmaWindowedCorona::setStartMinimized(bool minimized)
++{
++    m_startMinimized = minimized;
++}
++
++void PlasmaWindowedCorona::setOverrideIcon(const QString &icon)
++{
++    m_overrideIcon = icon;
++}
++
+ bool PlasmaWindowedCorona::hasAppletError() const
+ {
+     return m_view ? m_view->hasAppletError() : false;
+diff -ruN -x build -x .git orig-windowed/plasmawindowedcorona.h mod-windowed/plasmawindowedcorona.h
+--- orig-windowed/plasmawindowedcorona.h	2026-12-01 01:45:46.000000000 -0600
++++ mod-windowed/plasmawindowedcorona.h	2026-12-15 15:24:53.000000000 -0600
+@@ -1,9 +1,9 @@
+ /*
+-    SPDX-FileCopyrightText: 2014 Bhushan Shah <bhush94@gmail.com>
+-    SPDX-FileCopyrightText: 2014 Marco Martin <notmart@gmail.com>
+-
+-    SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+-*/
++ *    SPDX-FileCopyrightText: 2014 Bhushan Shah <bhush94@gmail.com>
++ *    SPDX-FileCopyrightText: 2014 Marco Martin <notmart@gmail.com>
++ *
++ *    SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
++ */
+ 
+ #pragma once
+ 
+@@ -18,19 +18,33 @@
+     Q_OBJECT
+ 
+ public:
+-    explicit PlasmaWindowedCorona(const QString &shell, QObject *parent = nullptr);
++    explicit PlasmaWindowedCorona(const QString &shell,
++                                  const QString &appletsRcName = QStringLiteral("windowedplasmoid-appletsrc"),
++                                  QObject *parent = nullptr);
+     QRect screenGeometry(uint id) const override;
+ 
+     void setHasStatusNotifier(bool stay);
++    void setProfileName(const QString &profile);
++    void setPresetName(const QString &preset);
+     void loadApplet(const QString &applet, const QVariantList &arguments);
+     bool hasAppletError() const;
++    void setOverrideIcon(const QString &icon);
+ 
+ public Q_SLOTS:
+     void load();
+     void activateRequested(const QStringList &arguments, const QString &workingDirectory);
++    void setStartMinimized(bool minimized);
+ 
+ private:
++    void applySystemMonitorPreset(KConfigGroup &appletConfig, const QString &presetName);
++
+     Plasma::Containment *m_containment = nullptr;
+     std::unique_ptr<PlasmaWindowedView> m_view = nullptr;
++    QString m_appletsRcName;
++    QString m_profileName;
++    QString m_presetName;
++    QString m_presetIcon;
++    QString m_overrideIcon;
+     bool m_hasStatusNotifier = false;
++    bool m_startMinimized = false;
+ };
+diff -ruN -x build -x .git orig-windowed/plasmawindowedview.cpp mod-windowed/plasmawindowedview.cpp
+--- orig-windowed/plasmawindowedview.cpp	2026-12-01 01:45:46.000000000 -0600
++++ mod-windowed/plasmawindowedview.cpp	2026-12-15 16:12:23.363231969 -0600
+@@ -14,6 +14,8 @@
+ #include <QQmlProperty>
+ #include <QQuickItem>
+ #include <QResizeEvent>
++#include <QFileInfo>
++#include <QTimer>
+ 
+ #include <Plasma/Containment>
+ #include <PlasmaQuick/AppletQuickItem>
+@@ -22,6 +24,31 @@
+ #include <KIconLoader>
+ #include <KLocalizedString>
+ #include <KStatusNotifierItem>
++#include <KWindowEffects>
++
++void PlasmaWindowedView::setProfileName(const QString &profile)
++{
++    m_profileName = profile;
++}
++
++//  ADD THIS FUNCTION RIGHT HERE:
++void PlasmaWindowedView::setCustomIcon(const QString &icon)
++{
++    m_customIcon = icon;
++    if (!m_customIcon.isEmpty()) {
++        const QIcon qicon = QFileInfo::exists(m_customIcon)
++        ? QIcon(m_customIcon)
++        : QIcon::fromTheme(m_customIcon);
++        setIcon(qicon);
++        if (m_statusNotifier) {
++            if (QFileInfo::exists(m_customIcon)) {
++                m_statusNotifier->setIconByPixmap(qicon);
++            } else {
++                m_statusNotifier->setIconByName(m_customIcon);
++            }
++        }
++    }
++}
+ 
+ PlasmaWindowedView::PlasmaWindowedView(QWindow *parent)
+     : QQuickView(parent)
+@@ -30,12 +57,24 @@
+     , m_withStatusNotifier(false)
+ {
+     engine()->rootContext()->setContextProperty(QStringLiteral("root"), contentItem());
++    const bool noBg = qEnvironmentVariableIsSet("WINDOWEDPLASMOID_NO_BG");
++    const bool usePlasmaBg = !noBg && qEnvironmentVariableIsSet("WINDOWEDPLASMOID_PLASMA_STYLE");
++    if (noBg || usePlasmaBg) {
++        setColor(Qt::transparent);
++    }
++    const QString rootQml = noBg
++        ? QStringLiteral("Qt.createQmlObject('import QtQuick; import QtQuick.Layouts; "
++                         "Item { anchors.fill: parent; "
++                         "property Item appletInterface; onAppletInterfaceChanged: print(appletInterface?.Layout.minimumWidth) }', root, \"\");")
++        : (usePlasmaBg
++            ? QStringLiteral("Qt.createQmlObject('import QtQuick; import QtQuick.Layouts; import org.kde.ksvg as KSvg; "
++                             "KSvg.FrameSvgItem { imagePath: \"widgets/background\"; anchors.fill: parent; "
++                             "property Item appletInterface; onAppletInterfaceChanged: print(appletInterface?.Layout.minimumWidth) }', root, \"\");")
++            : QStringLiteral("Qt.createQmlObject('import QtQuick; import QtQuick.Layouts; import org.kde.kirigami as Kirigami; "
++                             "Rectangle {color: Kirigami.Theme.backgroundColor; anchors.fill:parent; "
++                             "property Item appletInterface; onAppletInterfaceChanged: print(appletInterface?.Layout.minimumWidth)}', root, \"\");"));
+     // access appletInterface.Layout.minimumWidth, to create the Layout attached object for appletInterface as a sideeffect
+-    QQmlExpression expr(engine()->rootContext(),
+-                        contentItem(),
+-                        QStringLiteral("Qt.createQmlObject('import QtQuick; import QtQuick.Layouts; import org.kde.kirigami as Kirigami; "
+-                                       "Rectangle {color: Kirigami.Theme.backgroundColor; anchors.fill:parent; "
+-                                       "property Item appletInterface; onAppletInterfaceChanged: print(appletInterface?.Layout.minimumWidth)}', root, \"\");"));
++    QQmlExpression expr(engine()->rootContext(), contentItem(), rootQml);
+     m_rootObject = expr.evaluate().value<QQuickItem *>();
+ }
+ 
+@@ -101,7 +140,10 @@
+ 
+     Q_ASSERT(!m_statusNotifier);
+     if (m_withStatusNotifier) {
+-        m_statusNotifier = new KStatusNotifierItem(applet->pluginMetaData().pluginId(), this);
++        const QString sniId = m_profileName.isEmpty()
++        ? applet->pluginMetaData().pluginId()
++        : QStringLiteral("%1-%2").arg(applet->pluginMetaData().pluginId(), m_profileName);
++        m_statusNotifier = new KStatusNotifierItem(sniId, this);
+         m_statusNotifier->setStandardActionsEnabled(false); // we add our own "Close" entry manually below
+ 
+         updateSniIcon();
+@@ -117,6 +159,15 @@
+         for (auto a : applet->contextualActions()) {
+             m_statusNotifier->contextMenu()->addAction(a);
+         }
++
++        // 🚀 THE SYSTEM TRAY CONFIGURATION INJECTION HACK:
++        // Create a new, custom action to launch the configuration dialog window
++        auto *configAction = new QAction(QIcon::fromTheme(QStringLiteral("configure")), i18n("Configure %1...", applet->title()), this);
++        connect(configAction, &QAction::triggered, this, [this]() {
++            showConfigurationInterface(); // This calls the native function on line 156!
++        });
++        m_statusNotifier->contextMenu()->addAction(configAction);
++
+         m_statusNotifier->contextMenu()->addSeparator();
+         auto *closeAction = new QAction(QIcon::fromTheme(QStringLiteral("window-close")), i18n("Close %1", applet->title()), this);
+         connect(closeAction, &QAction::triggered, this, [this]() {
+@@ -304,11 +355,28 @@
+ 
+     i->setSize(newSize);
+ 
++    if (qEnvironmentVariableIsSet("WINDOWEDPLASMOID_BLUR")) {
++        KWindowEffects::enableBlurBehind(this, true);
++        KWindowEffects::enableBackgroundContrast(this, true);
++        QTimer::singleShot(0, this, [this]() {
++            KWindowEffects::enableBlurBehind(this, true);
++            KWindowEffects::enableBackgroundContrast(this, true);
++        });
++    }
++
+     m_applet->config().writeEntry("geometry", QRect(position(), newSize));
+ }
+ 
+ void PlasmaWindowedView::updateSniIcon()
+ {
++    if (!m_customIcon.isEmpty()) {
++        if (QFileInfo::exists(m_customIcon)) {
++            m_statusNotifier->setIconByPixmap(QIcon(m_customIcon));
++        } else {
++            m_statusNotifier->setIconByName(m_customIcon);
++        }
++        return;
++    }
+     m_statusNotifier->setIconByName(m_applet->icon());
+ }
+ 
+diff -ruN -x build -x .git orig-windowed/plasmawindowedview.h mod-windowed/plasmawindowedview.h
+--- orig-windowed/plasmawindowedview.h	2026-12-01 01:45:46.000000000 -0600
++++ mod-windowed/plasmawindowedview.h	2026-12-15 15:24:53.000000000 -0600
+@@ -1,9 +1,9 @@
+ /*
+-    SPDX-FileCopyrightText: 2014 Bhushan Shah <bhush94@gmail.com>
+-    SPDX-FileCopyrightText: 2014 Marco Martin <notmart@gmail.com>
+-
+-    SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+-*/
++ *    SPDX-FileCopyrightText: 2014 Bhushan Shah <bhush94@gmail.com>
++ *    SPDX-FileCopyrightText: 2014 Marco Martin <notmart@gmail.com>
++ *
++ *    SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
++ */
+ 
+ #pragma once
+ 
+@@ -11,6 +11,7 @@
+ #include <PlasmaQuick/ConfigView>
+ #include <QPointer>
+ #include <QQuickView>
++#include <QString>
+ 
+ class KStatusNotifierItem;
+ 
+@@ -24,9 +25,11 @@
+ 
+     void setApplet(Plasma::Applet *applet);
+     void setHasStatusNotifier(bool stay);
++    void setProfileName(const QString &profile);
+     void showConfigurationInterface();
+ 
+     bool hasAppletError() const;
++    void setCustomIcon(const QString &icon);
+ 
+ protected:
+     void resizeEvent(QResizeEvent *ev) override;
+@@ -55,6 +58,8 @@
+     QPointer<QQuickItem> m_rootObject;
+     QPointer<QQuickItem> m_appletInterface;
+     QPointer<KStatusNotifierItem> m_statusNotifier;
++    QString m_profileName;
++    QString m_customIcon;
+     bool m_withStatusNotifier;
+     bool m_hasAppletError = false;
+ };
