@@ -7,6 +7,11 @@ Run **KDE Plasma 6** widgets (plasmoids) as standalone, resizable desktop window
 
 Built on top of upstream `plasmawindowed` (`plasma-workspace`), `windowedplasmoid` unlocks independent multi-instance customization that stock Plasma 6 cannot do on its own.
 
+## 🔗 Related Projects
+
+- **[plasma-sensor-mods](https://github.com/yankee495/plasma-sensor-mods)** — Companion patches for KDE Plasma 6 System Monitor adding **3-decimal precision** (`Volts`, `Watts`, `Amps`), **integer fan RPMs**, and **full Intel Arc (`i915` & `Xe`) GPU sensors**.
+
+
 ## 🤔 Why Use `windowedplasmoid` Instead of Standard Desktop Widgets?
 
 - **Assign Widgets to Specific Monitors (Screens):** Using KWin Window Rules, you can lock any widget to a specific display/screen so it always appears on the exact monitor you want—even across multi-monitor setups.
